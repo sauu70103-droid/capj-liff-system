@@ -5,17 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>錦葳健康美學中心 - 店務與財務系統</title>
     
-    <!-- 🚨 全域崩潰捕捉器：防止語法或未定義變數造成的靜默白畫面 -->
+    <!-- 全域崩潰捕捉器：防止語法或未定義變數造成遮罩死鎖 -->
     <script>
-        window.onerror = function(message, source, lineno, colno, error) {
-            alert("🛑 系統嚴重崩潰！\n錯誤: " + message + "\n行數: " + lineno);
+        window.onerror = function(message, source, lineno) {
+            alert("🛑 系統異常！\n錯誤: " + message + "\n行數: " + lineno);
             var overlay = document.getElementById('loadingOverlay');
-            if(overlay) overlay.style.display = 'none'; 
+            if (overlay) overlay.style.display = 'none';
         };
         window.addEventListener("unhandledrejection", function(e) {
-            alert("🛑 網路/非同步崩潰！\n原因: " + (e.reason && e.reason.message ? e.reason.message : e.reason));
+            var reason = e.reason && e.reason.message ? e.reason.message : e.reason;
+            alert("🛑 網路/非同步異常！\n原因: " + reason);
             var overlay = document.getElementById('loadingOverlay');
-            if(overlay) overlay.style.display = 'none';
+            if (overlay) overlay.style.display = 'none';
         });
     </script>
 
@@ -27,7 +28,7 @@
 </head>
 <body>
 
-<!-- 🛡️ 系統載入保護層：確保在驗證完成前，畫面不會出現破碎 UI -->
+<!-- 系統載入保護層 -->
 <div id="loadingOverlay">
     <div style="text-align:center;">
         <div style="font-size: 24px; margin-bottom:10px;">🛡️</div>
@@ -35,7 +36,7 @@
     </div>
 </div>
 
-<!-- 📦 主應用框架 (預設鎖定，由 app.js 驗證後解鎖) -->
+<!-- 主應用框架 (預設鎖定，由 app.js 驗權通過後解鎖) -->
 <div class="container ui-guard-locked" id="mainAppContainer">
     
     <img src="./logo.png" alt="錦葳健康美學中心 Logo" style="width: 160px; display: block; margin: 0 auto 15px; object-fit: contain;">
@@ -54,28 +55,28 @@
     <div id="bookingTab" class="form-section active">
         
         <div style="background: rgba(243, 112, 33, 0.05); border: 1px solid var(--primary); padding: 15px; border-radius: 8px; margin-bottom: 25px;">
-            <label style="color: var(--primary); font-weight: bold; margin-bottom:10px; display:block;">🔔 前端會員線上預約申請 (三維狀態機監控)</label>
+            <label style="color: var(--primary); font-weight: bold; margin-bottom:10px; display:block;">🔔 線上預約申請 (BookingRequests 三維狀態燈號監控)</label>
             <button type="button" id="btnLoadRequests" class="btn-search" style="background: var(--secondary); color: var(--text-main);" onclick="loadOnlineRequests()">📥 載入最新預約申請</button>
             <div id="onlineRequestsArea" style="margin-top: 15px;"></div>
         </div>
 
-        <!-- 🌟 V4.9 新增：客戶屬性選項 -->
+        <!-- V5.0 客戶屬性選項：切換一般客戶時解除手機必填 -->
         <div class="form-group">
             <label>客戶屬性</label>
-            <select id="bkCustomerType">
+            <select id="bkCustomerType" onchange="handleCustomerTypeChange()">
                 <option value="會員" selected>會員</option>
                 <option value="一般客戶">一般客戶</option>
             </select>
         </div>
 
         <div class="form-group autocomplete-container">
-            <label>會員姓名 (支援自動帶入與記憶)</label>
+            <label id="bkNameLabel">會員姓名 (必填，支援自動帶入與記憶)</label>
             <input type="text" id="bkName" placeholder="輸入關鍵字自動搜尋舊會員" autocomplete="off" onkeyup="showAutocomplete('bkName', 'bkNameList', 'bkPhone')" onfocus="showAutocomplete('bkName', 'bkNameList', 'bkPhone')">
             <div id="bkNameList" class="autocomplete-list"></div>
         </div>
 
         <div class="form-group">
-            <label>手機號碼 (JW_ID 映射鍵)</label>
+            <label id="bkPhoneLabel">手機號碼 (會員必填 / JW_ID 映射鍵)</label>
             <input type="tel" id="bkPhone" placeholder="09xxxxxxxx">
         </div>
         
@@ -88,7 +89,7 @@
             <label>消費項目 (選取後自動推算結束時間)</label>
             <select id="bkCourse" onchange="autoCalcEndTime()">
                 <option value="無痛滑罐放鬆 (快速修復)">無痛滑罐放鬆 (快速修復) - 30分</option>
-                <option value="單部位舒緩修復 (精準調理)">單部位舒緩修復 (精準調理) - 15分</option>
+                <option value="單部位舒緩修復 (精準調理)">單部位舒緩修復 (精準調理)</option>
                 <option value="重點平衡調理 (半身放鬆+全身傳統整復)">重點平衡調理 (半身放鬆+全身傳統整復) - 60分</option>
                 <option value="全身深度重整 (全身放鬆+全身傳統整復)">全身深度重整 (全身放鬆+全身傳統整復) - 120分</option>
                 <option value="專案套票/多堂課程 (純購買)">專案套票/多堂課程 (純購買)</option>
@@ -134,7 +135,7 @@
         <div id="multipleBox" class="hidden" style="background: #FAFAFA; padding: 15px; border-radius: 8px; border-left: 4px solid var(--primary); margin-bottom: 18px;">
             <label style="font-size: 13px;">安排調理總次數 (最多 10 次)</label>
             <input type="number" id="bkRepeatCount" value="1" min="1" max="10" style="padding: 8px;">
-            <p style="font-size: 12px; color: var(--text-light); margin-top: 6px; margin-bottom: 0;">填寫 >1 將自動每隔 7 天寫入店務排程。</p>
+            <p style="font-size: 12px; color: var(--text-light); margin-top: 6px; margin-bottom: 0;">填寫 &gt;1 將自動每隔 7 天寫入店務排程。</p>
         </div>
         
         <button class="btn-submit" onclick="submitBookingData()">確認建立預約排程</button>
@@ -143,10 +144,10 @@
         
         <h3 style="color: var(--text-main); font-size: 16px;">🔍 查詢、改期與取消預約</h3>
         <div class="form-group autocomplete-container">
-            <input type="text" id="srchKw" placeholder="請輸入會員姓名或手機" autocomplete="off" onkeyup="showAutocomplete('srchKw', 'srchKwList', null)" onfocus="showAutocomplete('srchKw', 'srchKwList', null)">
+            <input type="text" id="srchKw" placeholder="請輸入客戶姓名或手機" autocomplete="off" onkeyup="showAutocomplete('srchKw', 'srchKwList', null)" onfocus="showAutocomplete('srchKw', 'srchKwList', null)">
             <div id="srchKwList" class="autocomplete-list"></div>
         </div>
-        <button class="btn-search" id="btnSearch" onclick="searchBks()">搜尋當日及未來預約紀錄</button>
+        <button class="btn-search" id="btnSearch" onclick="searchBks()">搜尋預約紀錄</button>
         <div id="srchArea" style="margin-top:15px;"></div>
     </div>
 
@@ -290,7 +291,7 @@
     </div>
 </div>
 
-<!-- 🧾 收據截圖區域 -->
+<!-- 收據截圖區域 -->
 <div id="receiptSaveModal">
     <h3 style="color: #ffffff; margin-top: 0; margin-bottom: 10px;">✅ 結帳成功與線上存檔完畢！</h3>
     <p style="color: #EAD8C0; font-size: 14px; margin-top: 0; margin-bottom: 20px; text-align: center;">💡 提示：請直接對著下方收據<b>「長按螢幕」</b>即可儲存存檔。<br></p>
@@ -322,11 +323,11 @@
     <div class="receipt-footer-msg">🧖 調理完畢後會有兩到三天的恢復期，<br>💧 請多喝開水，避免劇烈運動，<br>✨ 若有任何情況歡迎隨時官方賴詢問。<br><br>-- 感謝您的蒞臨與信任 --</div>
 </div>
 
-<!-- 📦 強制快取破解：確保每次載入最新腳本 -->
-<script src="./js/config.js?v=v49"></script>
-<script src="./js/app.js?v=v49"></script>
-<script src="./js/booking.js?v=v49"></script>
-<script src="./js/finance.js?v=v49"></script>
+<!-- 強制快取破解：V5.0 -->
+<script src="./js/config.js?v=v50"></script>
+<script src="./js/app.js?v=v50"></script>
+<script src="./js/booking.js?v=v50"></script>
+<script src="./js/finance.js?v=v50"></script>
 
 </body>
 </html>
