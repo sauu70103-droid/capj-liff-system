@@ -1,9 +1,9 @@
 /**
  * ============================================================================
  * 錦葳健康美學中心 - 後台店務預約模組 (js/booking.js)
- * V5.0 安全強化與一般客戶免手機版：
+ * V5.0.2 待處理預約即時消單與安全強化版：
  *   1. 一般客戶免填手機，以姓名作為主要識別與對標欄位
- *   2. 鎖定 BookingRequests 三維狀態燈號（尚未處理／預約已確認／無效或取消）
+ *   2. 線上申請僅顯示尚未處理且未過期項目；確認／取消後卡片即時移除
  *   3. 全面採用 DOM API + textContent + addEventListener，杜絕前端 XSS 注入
  * ============================================================================
  */
@@ -98,7 +98,7 @@ function createStatusLightNode(statusStr) {
     const span = document.createElement('span');
     span.style.cssText = 'color:white; padding:3px 8px; border-radius:12px; font-size:12px; font-weight:bold;';
 
-    if (st === '預約已確認' || st.includes('已確認')) {
+    if (st === '預約已確認' || (st.includes('已確認') && !st.includes('待確認'))) {
         span.style.background = '#16a34a';
         span.textContent = '🟢 預約已確認';
     } else if (st === '無效或取消' || st.includes('取消') || st.includes('無效')) {
@@ -128,12 +128,32 @@ function createCustomerTypeNode(typeStr) {
 
 function getCardThemeByStatus(statusStr) {
     const st = String(statusStr || '');
-    if (st.includes('確認')) return { border: '#16a34a', bg: '#f0fdf4' };
+    if (st.includes('確認') && !st.includes('待確認')) return { border: '#16a34a', bg: '#f0fdf4' };
     if (st.includes('取消') || st.includes('無效')) return { border: '#ef4444', bg: '#fff5f5' };
     return { border: '#eab308', bg: '#FFFFFF' };
 }
 
-// 載入最新預約申請（唯一鎖定 BookingRequests，純 DOM 安全渲染）
+function renderEmptyRequestsMessage(area) {
+    if (!area) return;
+    area.textContent = '';
+    const emptyP = document.createElement('p');
+    emptyP.style.cssText = 'font-size:14px; color:var(--text-light); text-align:center;';
+    emptyP.textContent = '目前無待處理的線上申請';
+    area.appendChild(emptyP);
+}
+
+// V5.0.2 即時消單：確認或取消後立即移除卡片，若歸零則顯示空狀態
+function removeOnlineRequestCard(reqId) {
+    const cardEl = el(`req-card-${reqId}`);
+    if (cardEl) cardEl.remove();
+
+    const area = el('onlineRequestsArea');
+    if (area && area.querySelectorAll('.result-card').length === 0) {
+        renderEmptyRequestsMessage(area);
+    }
+}
+
+// 載入最新待處理預約申請（純 DOM 安全渲染）
 window.loadOnlineRequests = async () => {
     const btn = el('btnLoadRequests');
     const area = el('onlineRequestsArea');
@@ -154,7 +174,6 @@ window.loadOnlineRequests = async () => {
                 card.id = `req-card-${item.id}`;
                 card.style.cssText = `border-left: 5px solid ${theme.border}; background: ${theme.bg}; box-shadow: 0 2px 8px rgba(0,0,0,0.05); padding: 15px; margin-bottom: 15px; border-radius: 8px;`;
 
-                // 頂部列：客戶屬性 + 姓名 + 電話/單號 + 狀態燈號
                 const headerRow = document.createElement('div');
                 headerRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;';
 
@@ -177,7 +196,6 @@ window.loadOnlineRequests = async () => {
                 headerRow.appendChild(badgeWrap);
                 card.appendChild(headerRow);
 
-                // 項目與備註
                 const infoDiv = document.createElement('div');
                 infoDiv.style.cssText = 'font-size:14px; margin-bottom:8px; line-height:1.6;';
 
@@ -193,7 +211,6 @@ window.loadOnlineRequests = async () => {
                 }
                 card.appendChild(infoDiv);
 
-                // 時段帶入按鈕
                 if (Array.isArray(item.times) && item.times.length > 0) {
                     const timesWrap = document.createElement('div');
                     timesWrap.style.cssText = 'margin-top:8px; margin-bottom:12px;';
@@ -222,7 +239,6 @@ window.loadOnlineRequests = async () => {
                     card.appendChild(timesWrap);
                 }
 
-                // 狀態切換按鈕列
                 const actionRow = document.createElement('div');
                 actionRow.style.cssText = 'display:flex; gap:8px; margin-top:10px;';
 
@@ -246,11 +262,13 @@ window.loadOnlineRequests = async () => {
 
                 area.appendChild(card);
             });
+        } else if (r && r.status === 'error') {
+            const errP = document.createElement('p');
+            errP.style.cssText = 'font-size:14px; color:#ef4444; text-align:center;';
+            errP.textContent = r.message || '載入失敗，請稍後再試。';
+            area.appendChild(errP);
         } else {
-            const emptyP = document.createElement('p');
-            emptyP.style.cssText = 'font-size:14px; color:var(--text-light); text-align:center;';
-            emptyP.textContent = (r && r.message) || '目前 BookingRequests 無預約申請紀錄。';
-            area.appendChild(emptyP);
+            renderEmptyRequestsMessage(area);
         }
     } catch (e) {
         btn.textContent = '📥 載入最新預約申請';
@@ -258,7 +276,7 @@ window.loadOnlineRequests = async () => {
     }
 };
 
-// 狀態更新連動（直接寫回 BookingRequests）
+// V5.0.2 狀態更新連動：更新成功後直接移除該張待處理卡片
 window.updateBookingStatus = async (reqId, newStatus) => {
     const confirmResult = await Swal.fire({
         title: '確認更新狀態？',
@@ -278,17 +296,7 @@ window.updateBookingStatus = async (reqId, newStatus) => {
     );
 
     if (r && r.status === 'success') {
-        const badgeEl = el(`status-badge-${reqId}`);
-        const cardEl = el(`req-card-${reqId}`);
-        const theme = getCardThemeByStatus(newStatus);
-        if (badgeEl) {
-            badgeEl.textContent = '';
-            badgeEl.appendChild(createStatusLightNode(newStatus));
-        }
-        if (cardEl) {
-            cardEl.style.borderLeftColor = theme.border;
-            cardEl.style.background = theme.bg;
-        }
+        removeOnlineRequestCard(reqId);
     }
 };
 
@@ -345,11 +353,11 @@ window.approveRequest = (reqId, name, phone, course, date, time, customerType = 
     if (el('bkName')) el('bkName').scrollIntoView({ behavior: 'smooth', block: 'center' });
 
     setTimeout(() => {
-        Swal.fire('已帶入表單', '請確認「客戶屬性」、「師傅」與「結束時間」後，點擊【確認建立預約排程】即可同步為綠燈。', 'info');
+        Swal.fire('已帶入表單', '請確認「客戶屬性」、「師傅」與「結束時間」後，點擊【確認建立預約排程】即可同步為綠燈並消單。', 'info');
     }, 300);
 };
 
-// V5.0 預約排程寫入引擎：一般客戶解除手機必填，以姓名為主鍵對標
+// V5.0.2 預約排程寫入引擎：核銷成功後即時移除待處理卡片
 window.submitBookingData = async () => {
     const rawCustomerType = v('bkCustomerType') || '會員';
     const rawName = v('bkName').trim();
@@ -378,7 +386,7 @@ window.submitBookingData = async () => {
 
     const payload = {
         name: rawName,
-        phone: rawPhone, // 一般客戶允許為空字串
+        phone: rawPhone,
         people: v('bkPeople') || '1',
         customerType: rawCustomerType,
         course: v('bkCourse') || '其他',
@@ -398,16 +406,7 @@ window.submitBookingData = async () => {
     );
 
     if (res && window.currentOnlineReqId) {
-        const badgeEl = el(`status-badge-${window.currentOnlineReqId}`);
-        const cardEl = el(`req-card-${window.currentOnlineReqId}`);
-        if (badgeEl) {
-            badgeEl.textContent = '';
-            badgeEl.appendChild(createStatusLightNode('預約已確認'));
-        }
-        if (cardEl) {
-            cardEl.style.borderLeftColor = '#16a34a';
-            cardEl.style.background = '#f0fdf4';
-        }
+        removeOnlineRequestCard(window.currentOnlineReqId);
     }
 
     if (res) {
@@ -470,7 +469,6 @@ window.renderBks = (data) => {
         card.className = 'result-card';
         card.id = `bk-${item.id}`;
 
-        // 標題與狀態燈號
         const topRow = document.createElement('div');
         topRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;';
 
@@ -488,7 +486,6 @@ window.renderBks = (data) => {
         topRow.appendChild(createStatusLightNode(item.status));
         card.appendChild(topRow);
 
-        // 明細列
         const addLine = (label, value, highlight = false) => {
             const line = document.createElement('div');
             line.style.fontSize = '14px';
@@ -505,7 +502,6 @@ window.renderBks = (data) => {
         addLine('師傅：', item.hero || '奎元');
         addLine('備註：', item.note || '無');
 
-        // 操作按鈕
         const actions = document.createElement('div');
         actions.className = 'result-actions';
         actions.style.marginTop = '15px';
@@ -528,7 +524,6 @@ window.renderBks = (data) => {
         actions.appendChild(cancelBtn);
         card.appendChild(actions);
 
-        // 改期折疊表單
         const editBox = document.createElement('div');
         editBox.id = `editBk-${item.id}`;
         editBox.style.cssText = 'display:none; background:#FAFAFA; padding:15px; border-radius:8px; border:1px solid var(--border); margin-top:15px;';
