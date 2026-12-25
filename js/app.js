@@ -1,11 +1,11 @@
 /**
  * ============================================================================
  * 錦葳健康美學中心 - 後台店務系統 (js/app.js)
- * V5.0 安全免密通道版：
+ * V2.0 全面第二代基準版：
  *   1. 零前端密鑰：嚴禁寫死密碼與資料庫 ID
  *   2. 主要通道：liff.getIDToken() 送交 GAS 向 LINE 官方端點驗簽並核對 Staff_Auth D 欄
  *   3. 平滑降級：非 LINE 環境或逾時立即拆遮罩，改由操作員選單 + 密碼送交 GAS 比對 EMERGENCY_PIN
- *   4. 全域防 XSS 跳脫工具與統一 Session Token 請求封裝
+ *   4. 登入解鎖後自動預載會員名冊，全站支援「姓名 / 手機 / JW_ID」部分輸入自動匹配
  * ============================================================================
  */
 
@@ -29,6 +29,7 @@ window.escapeHtml = function(str) {
 
 window.currentOperator = '未登入';
 window.authSessionToken = ''; // 僅存於執行期記憶體，由後端驗簽後核發
+window.membersData = [];
 
 // 專屬後台 LIFF ID（公開前端識別碼，非機密密鑰）
 const LIFF_ID = '2011305352-C27AFX04';
@@ -177,6 +178,21 @@ function promptEmergencyPinLogin(noticeText = '') {
     });
 }
 
+// V2.0 背景預載會員名冊（讓預約、異動、點數銀行一進系統就能自動匹配）
+window.preloadMembersDatabase = async function() {
+    try {
+        const res = await window.apiFetch('fetchMembers', {}, 10000);
+        if (res && res.status === 'success' && Array.isArray(res.data)) {
+            window.membersData = res.data;
+            if (typeof memberDatabase !== 'undefined') {
+                memberDatabase = res.data;
+            }
+        }
+    } catch (e) {
+        console.warn('背景預載會員名冊略過：', e);
+    }
+};
+
 // 渲染並解鎖後台介面
 function renderBackendPlatform(operatorName, hasFinanceAuth = true) {
     const safeName = String(operatorName || '操作員').trim();
@@ -200,6 +216,9 @@ function renderBackendPlatform(operatorName, hasFinanceAuth = true) {
 
     const defaultTabBtn = document.getElementById('btnTabBooking');
     if (defaultTabBtn) window.switchTab('bookingTab', defaultTabBtn);
+
+    // 登入後自動預載會員資料庫供全站自動匹配使用
+    window.preloadMembersDatabase();
 }
 
 window.addEventListener('DOMContentLoaded', initSystemAuth);
@@ -300,42 +319,67 @@ window.getTimeOptionsHTML = function(selectedValue = '') {
     return options;
 };
 
-window.showAutocomplete = function(inputId, listId, phoneInputId) {
+/**
+ * V2.0 升級版自動匹配：支援姓名、手機、JW_ID 部分輸入比對與雙向欄位帶入
+ * @param {string} inputId - 當前輸入框 ID
+ * @param {string} listId - 下拉選單容器 ID
+ * @param {string|null} secondaryInputId - 連動帶入的第二個輸入框 ID
+ * @param {object} options - 選填 { fillField: 'name'|'phone'|'jwId', secondaryField: 'phone'|'name'|'jwId', onSelect: fn }
+ */
+window.showAutocomplete = function(inputId, listId, secondaryInputId, options = {}) {
     const input = el(inputId);
     const list = el(listId);
     if (!input || !list) return;
 
-    const dataSrc = window.membersData || window.memberDatabase || [];
-    if (dataSrc && dataSrc.length > 0) {
-        const val = input.value.trim();
-        list.textContent = '';
-        if (!val) {
-            list.style.display = 'none';
-            return;
-        }
+    const dataSrc = (window.membersData && window.membersData.length > 0)
+        ? window.membersData
+        : (typeof memberDatabase !== 'undefined' ? memberDatabase : []);
 
-        const filtered = dataSrc
-            .filter((m) => (m.name && m.name.includes(val)) || (m.phone && m.phone.includes(val)))
-            .slice(0, 5);
+    if (!dataSrc || dataSrc.length === 0) {
+        list.style.display = 'none';
+        return;
+    }
 
-        if (filtered.length > 0) {
-            filtered.forEach((m) => {
-                const item = document.createElement('div');
-                item.className = 'autocomplete-item';
-                item.textContent = `${m.name || ''} (${m.phone || '無手機'})`;
-                item.addEventListener('click', () => {
-                    input.value = m.name || '';
-                    if (phoneInputId && el(phoneInputId)) {
-                        el(phoneInputId).value = m.phone || '';
-                    }
-                    list.style.display = 'none';
-                });
-                list.appendChild(item);
+    const rawVal = input.value.trim();
+    list.textContent = '';
+    if (!rawVal) {
+        list.style.display = 'none';
+        return;
+    }
+
+    const kwLower = rawVal.toLowerCase();
+    const fillField = options.fillField || 'name';
+    const secondaryField = options.secondaryField || 'phone';
+
+    const filtered = dataSrc.filter((m) => {
+        const nameMatch = m.name && String(m.name).toLowerCase().includes(kwLower);
+        const phoneMatch = m.phone && String(m.phone).toLowerCase().includes(kwLower);
+        const jwMatch = m.jwId && String(m.jwId).toLowerCase().includes(kwLower);
+        return nameMatch || phoneMatch || jwMatch;
+    }).slice(0, 8);
+
+    if (filtered.length > 0) {
+        filtered.forEach((m) => {
+            const item = document.createElement('div');
+            item.className = 'autocomplete-item';
+            const jwLabel = m.jwId ? ` [${m.jwId}]` : '';
+            const vipLabel = m.isVip ? ' 💎' : '';
+            item.textContent = `${m.name || '未命名'} (${m.phone || '無手機'})${jwLabel}${vipLabel}`;
+            item.addEventListener('click', () => {
+                input.value = m[fillField] || '';
+                if (secondaryInputId && el(secondaryInputId)) {
+                    el(secondaryInputId).value = m[secondaryField] || '';
+                }
+                list.style.display = 'none';
+                if (typeof options.onSelect === 'function') {
+                    options.onSelect(m);
+                }
             });
-            list.style.display = 'block';
-        } else {
-            list.style.display = 'none';
-        }
+            list.appendChild(item);
+        });
+        list.style.display = 'block';
+    } else {
+        list.style.display = 'none';
     }
 };
 
