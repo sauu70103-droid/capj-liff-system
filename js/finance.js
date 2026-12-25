@@ -1,10 +1,11 @@
 /**
  * ============================================================================
- * 錦葳健康美學中心 - 後台財務結帳與點數銀行模組 (js/finance.js)
- * V5.0 安全升級版：
- *   1. 全面改用 window.apiFetch() 自動夾帶後端簽發之 sessionToken
- *   2. 動態渲染字串全面套用 window.escapeHtml() 防範 XSS 注入
- *   3. 完整保留中台待結帳、VIP 88折、收據截圖、遠端代付與點數銀行功能
+ * 錦葳健康美學中心 - 後台財務結帳與異動模組 (js/finance.js)
+ * V2.0 全面第二代基準版：
+ *   1. 點數銀行已獨立拆分至 js/points.js，本檔專責結帳、收據與財務異動
+ *   2. 全面使用 window.apiFetch() 自動夾帶後端簽發之 sessionToken
+ *   3. 動態渲染字串全面套用 window.escapeHtml() 防範 XSS 注入
+ *   4. 完整保留中台待結帳、VIP 88折、收據截圖、遠端代付與帳務異動功能
  * ============================================================================
  */
 
@@ -579,90 +580,5 @@ async function submitFinanceUpdate(orderId) {
         }
     } catch (e) {
         Swal.fire('網路異常', '執行異動時發生網路錯誤', 'error');
-    }
-}
-
-// ==========================================
-// 點數銀行 (Point Bank)：發行與退費核心模組
-// ==========================================
-async function issuePoints() {
-    const phoneInput = v('ptIssuePhone').trim();
-    const aPts = parseInt(v('ptIssueA') || 0, 10);
-    const bPts = parseInt(v('ptIssueB') || 0, 10);
-    const cPts = parseInt(v('ptIssueC') || 0, 10);
-    const note = v('ptIssueNote').trim();
-
-    if (!phoneInput) return Swal.fire('提醒', '請輸入發行對象手機號碼！', 'warning');
-    if (aPts === 0 && bPts === 0 && cPts === 0) return Swal.fire('提醒', '請至少輸入一種點數額度！', 'warning');
-    if (!confirm(`⚠️ 確認發行點數？\n對象: ${phoneInput}\nA類(本金): ${aPts}\nB類(解鎖): ${bPts}\nC類(短效): ${cPts}\n備註: ${note}`)) return;
-
-    try {
-        const res = await window.apiFetch('issuePoints', {
-            phone: phoneInput,
-            a: aPts,
-            b: bPts,
-            c: cPts,
-            note: note
-        });
-        if (res && res.status === 'success') {
-            Swal.fire('發行成功', '點數發行成功，已寫入點數錢包！', 'success');
-            el('ptIssuePhone').value = '';
-            el('ptIssueA').value = '';
-            el('ptIssueB').value = '';
-            el('ptIssueC').value = '';
-            el('ptIssueNote').value = '';
-        } else {
-            Swal.fire('點數發行失敗', (res && res.message) || '未知錯誤', 'warning');
-        }
-    } catch (e) {
-        Swal.fire('網路異常', '點數發行失敗，請檢查網路連線。', 'error');
-    }
-}
-
-async function fetchWalletForRefund() {
-    const phone = v('ptRefundPhone').trim();
-    if (!phone) return Swal.fire('提醒', '請輸入退費對象手機號碼！', 'warning');
-
-    const area = el('ptRefundArea');
-    area.textContent = '連線資料庫結算中...';
-
-    try {
-        const r = await window.apiFetch('fetchWalletRefundInfo', { phone: phone });
-        if (r && r.status === 'success') {
-            const data = r.data;
-            if (!data || data.refundableA === 0) {
-                area.innerHTML = '<p style="color:#ef4444; font-weight:bold;">查無該會員可退費之 A 類本金點數。</p>';
-                return;
-            }
-            const safeJwId = window.escapeHtml(data.jwId);
-            area.innerHTML = `
-                <div style="background:#fff; border:1px solid #ef4444; border-radius:8px; padding:15px; margin-top:10px;">
-                    <p><strong>會員：</strong>${window.escapeHtml(data.name)} (${safeJwId})</p>
-                    <p><strong>可退本金 (A類)：</strong> <span style="color:#16a34a; font-size:18px; font-weight:bold;">${Number(data.refundableA) || 0} 點</span> (= ${Number(data.refundableA) || 0} 元新台幣)</p>
-                    <p style="color:#ef4444; font-size:13px; font-weight:bold;">⚠️ 防禦機制警告：執行退費將連帶作廢關聯之 B、C 類贈點共計 <strong>${Number(data.voidableBC) || 0}</strong> 點。</p>
-                    <button class="btn-submit" style="background:#ef4444; margin-top:15px; width:100%; padding:12px;" onclick="executeRefund('${safeJwId}', ${Number(data.refundableA) || 0}, ${Number(data.voidableBC) || 0})">確認結算並執行退費作廢</button>
-                </div>
-            `;
-        } else {
-            area.textContent = '查詢失敗：' + ((r && r.message) || '未知錯誤');
-        }
-    } catch (e) {
-        area.textContent = '網路異常，無法結算。';
-    }
-}
-
-async function executeRefund(jwId, refundA, voidBC) {
-    if (!confirm(`【不可逆操作警告】\n確定退還 ${refundA} 元本金，並作廢 ${voidBC} 點無償贈點嗎？\n此動作將寫入不可篡改之作廢流水！`)) return;
-    try {
-        const r = await window.apiFetch('refundPoints', { jwId: jwId });
-        if (r && r.status === 'success') {
-            Swal.fire('退費完成', '退費與點數作廢已成功執行！', 'success');
-            el('ptRefundArea').textContent = '';
-            el('ptRefundPhone').value = '';
-        } else {
-            Swal.fire('退費執行失敗', (r && r.message) || '未知錯誤', 'warning');
-        }
-    } catch (e) {
-        Swal.fire('網路異常', '執行失敗，請檢查網路狀態。', 'error');
     }
 }
