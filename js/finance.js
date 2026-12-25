@@ -1,13 +1,21 @@
 /**
  * ============================================================================
  * 錦葳健康美學中心 - 後台財務結帳與異動模組 (js/finance.js)
- * V2.0 全面第二代基準版：
- *   1. 點數銀行已獨立拆分至 js/points.js，本檔專責結帳、收據與財務異動
- *   2. 全面使用 window.apiFetch() 自動夾帶後端簽發之 sessionToken
- *   3. 動態渲染字串全面套用 window.escapeHtml() 防範 XSS 注入
- *   4. 完整保留中台待結帳、VIP 88折、收據截圖、遠端代付與帳務異動功能
+ * V2.1 混用付款與套票核銷整合版：
+ *   1. 支援「套票扣堂 + 逾期補差價 + 實體券折抵 + 點數扣抵 + 現金/轉帳」混用結帳
+ *   2. 套票逾期自動偵測並依單堂均價自動帶出補差價（可手動微調）
+ *   3. 支援實體券核銷現場拍照壓縮上雲存證
+ *   4. 全面使用 window.apiFetch() 與 window.escapeHtml() 防範 XSS 注入
  * ============================================================================
  */
+
+// V2.1 混用付款狀態物件
+window.mixedPayState = {
+    selectedPkg: null,
+    memberPkgList: [],
+    pkgPhotoBase64: '',
+    voucherPhotoBase64: ''
+};
 
 function toggleRem() {
     const method = v('fPay');
@@ -24,6 +32,195 @@ function toggleRem() {
         el('remotePayBox').classList.remove('hidden');
     }
 }
+
+// ============================================================================
+// V2.1 混用折抵面板（套票 / 實體券 / 點數）
+// ============================================================================
+
+window.toggleMixedPayPanel = function() {
+    const panel = el('mixedPayPanel');
+    if (panel) panel.classList.toggle('hidden');
+};
+
+window.lookupMixedPackageCode = async function() {
+    const code = v('mixPkgCodeInput').trim();
+    if (!code) return Swal.fire('提醒', '請輸入套票或實體券編號！', 'warning');
+
+    const infoBox = el('mixPkgInfoBox');
+    if (infoBox) infoBox.textContent = '查詢券號中...';
+
+    try {
+        const r = await window.apiFetch('lookupVoucherByCode', { packageCode: code });
+        if (r && r.status === 'success' && r.data) {
+            applyMixedPackageObj(r.data);
+        } else if (infoBox) {
+            infoBox.innerHTML = `<span style="color:#dc2626;">${window.escapeHtml((r && r.message) || '查無此券號')}</span>`;
+        }
+    } catch (e) {
+        if (infoBox) infoBox.textContent = '網路異常，無法查詢。';
+    }
+};
+
+window.loadCartMemberPackages = async function() {
+    if (cart.length === 0) return Swal.fire('提醒', '請先從中台清單帶入結帳會員！', 'warning');
+    const first = cart[0];
+    const infoBox = el('mixPkgInfoBox');
+    const sel = el('mixPkgSelect');
+    if (infoBox) infoBox.textContent = `正在查詢 ${first.name} 的可用套票...`;
+
+    try {
+        const r = await window.apiFetch('getMemberPackages', {
+            name: first.name,
+            phone: first.phone || '',
+            onlyActive: true
+        });
+        if (r && r.status === 'success' && Array.isArray(r.data) && r.data.length > 0) {
+            window.mixedPayState.memberPkgList = r.data;
+            if (sel) {
+                sel.innerHTML = '<option value="">-- 請選擇要核銷的套票 --</option>';
+                r.data.forEach(p => {
+                    const opt = document.createElement('option');
+                    opt.value = p.packageCode;
+                    const overdueTag = p.isOverdue ? ' [已逾期需補差]' : '';
+                    opt.textContent = `${p.packageCode}｜${p.planName} (餘${p.remainingSessions}堂 / 均價$${p.unitPrice})${overdueTag}`;
+                    sel.appendChild(opt);
+                });
+                sel.classList.remove('hidden');
+            }
+            if (infoBox) infoBox.textContent = `✅ 找到 ${r.data.length} 張可用套票，請於上方下拉選單選擇。`;
+        } else {
+            if (sel) sel.classList.add('hidden');
+            if (infoBox) infoBox.textContent = `目前查無 ${first.name} 尚有餘堂的套票。`;
+        }
+    } catch (e) {
+        if (infoBox) infoBox.textContent = '網路異常，無法查詢。';
+    }
+};
+
+window.selectMixedPackageFromList = function() {
+    const code = v('mixPkgSelect');
+    const pkg = window.mixedPayState.memberPkgList.find(p => p.packageCode === code);
+    if (pkg) applyMixedPackageObj(pkg);
+};
+
+function applyMixedPackageObj(pkg) {
+    if (pkg.remainingSessions <= 0 || pkg.status === '作廢') {
+        Swal.fire('無法使用', `套票 ${pkg.packageCode} 目前狀態為「${pkg.status}」，剩餘 ${pkg.remainingSessions} 堂。`, 'warning');
+        return;
+    }
+
+    window.mixedPayState.selectedPkg = pkg;
+    if (el('mixPkgCodeInput')) el('mixPkgCodeInput').value = pkg.packageCode;
+    if (el('mixPkgControls')) el('mixPkgControls').classList.remove('hidden');
+
+    const cartTotal = cart.reduce((acc, cur) => acc + Number(cur.price || 0), 0);
+    const firstPrice = cart.length > 0 ? (Number(cart[0].price) || 0) : 0;
+
+    // 計算預設折抵與逾期補差價
+    let defaultDiscount = firstPrice > 0 ? firstPrice : (Number(pkg.unitPrice) || 0);
+    let defaultOverdueDiff = 0;
+
+    if (pkg.isOverdue) {
+        // 逾期絕不作廢：以單堂均價折抵，自動帶出與現場原價之差額
+        defaultDiscount = firstPrice > 0 ? Math.min(firstPrice, Number(pkg.unitPrice) || 0) : (Number(pkg.unitPrice) || 0);
+        defaultOverdueDiff = firstPrice > (Number(pkg.unitPrice) || 0)
+            ? (firstPrice - (Number(pkg.unitPrice) || 0))
+            : 0;
+        // 若已用單堂均價折抵，則差額已反映在 (總價 - 折抵)，避免重複加計
+        defaultDiscount = firstPrice;
+    }
+
+    if (el('mixPkgSessions')) el('mixPkgSessions').value = '1';
+    if (el('mixPkgDiscount')) el('mixPkgDiscount').value = String(Math.min(defaultDiscount, cartTotal || defaultDiscount));
+    if (el('mixPkgOverdueDiff')) el('mixPkgOverdueDiff').value = String(defaultOverdueDiff);
+
+    const infoBox = el('mixPkgInfoBox');
+    if (infoBox) {
+        const overdueAlert = pkg.isOverdue
+            ? `<div style="color:#dc2626; font-weight:bold; margin-top:4px;">⚠️ 此套票已過優惠期（${window.escapeHtml(pkg.expiryDate)}），已依單堂均價 $${Number(pkg.unitPrice)} 自動試算補差價 $${defaultOverdueDiff}（可手動微調）！</div>`
+            : `<div style="color:#16a34a; font-weight:bold; margin-top:4px;">✅ 優惠效期內（至 ${window.escapeHtml(pkg.expiryDate)}）</div>`;
+        infoBox.innerHTML = `
+            <div style="background:#f9fafb; border:1px solid #e5e7eb; padding:8px; border-radius:6px;">
+                <strong>${window.escapeHtml(pkg.packageCode)}</strong>（${window.escapeHtml(pkg.formType)}）｜ 購買人：${window.escapeHtml(pkg.memberName)}<br>
+                方案：${window.escapeHtml(pkg.planName)} ｜ 餘 <strong>${Number(pkg.remainingSessions)}</strong> 堂（均價 $${Number(pkg.unitPrice)}）
+                ${overdueAlert}
+            </div>
+        `;
+    }
+
+    window.recalcMixedCheckout();
+}
+
+window.clearMixedPackageSelection = function() {
+    window.mixedPayState.selectedPkg = null;
+    window.mixedPayState.pkgPhotoBase64 = '';
+    if (el('mixPkgCodeInput')) el('mixPkgCodeInput').value = '';
+    if (el('mixPkgSelect')) { el('mixPkgSelect').value = ''; el('mixPkgSelect').classList.add('hidden'); }
+    if (el('mixPkgControls')) el('mixPkgControls').classList.add('hidden');
+    if (el('mixPkgInfoBox')) el('mixPkgInfoBox').textContent = '';
+    if (el('mixPkgDiscount')) el('mixPkgDiscount').value = '0';
+    if (el('mixPkgOverdueDiff')) el('mixPkgOverdueDiff').value = '0';
+    if (el('mixPkgPhotoInput')) el('mixPkgPhotoInput').value = '';
+    if (el('mixPkgPhotoStatus')) el('mixPkgPhotoStatus').textContent = '';
+    window.recalcMixedCheckout();
+};
+
+window.handleMixedPhotoSelect = async function(event, target) {
+    const file = event && event.target && event.target.files ? event.target.files[0] : null;
+    const statusEl = el(target === 'pkg' ? 'mixPkgPhotoStatus' : 'mixVoucherPhotoStatus');
+    if (!file) {
+        if (target === 'pkg') window.mixedPayState.pkgPhotoBase64 = '';
+        else window.mixedPayState.voucherPhotoBase64 = '';
+        if (statusEl) statusEl.textContent = '';
+        return;
+    }
+    if (statusEl) statusEl.textContent = '圖片壓縮準備中...';
+    try {
+        const b64 = await window.compressImageFileToBase64(file, 1000, 0.72);
+        if (target === 'pkg') window.mixedPayState.pkgPhotoBase64 = b64;
+        else window.mixedPayState.voucherPhotoBase64 = b64;
+        if (statusEl) statusEl.textContent = `✅ 憑證已就緒（${file.name}）`;
+    } catch (e) {
+        if (statusEl) statusEl.textContent = '❌ 圖片處理失敗';
+    }
+};
+
+window.recalcMixedCheckout = function() {
+    const cartTotal = cart.reduce((acc, cur) => acc + Number(cur.price || 0), 0);
+    const pkgDiscount = window.mixedPayState.selectedPkg ? (parseInt(v('mixPkgDiscount'), 10) || 0) : 0;
+    const overdueDiff = window.mixedPayState.selectedPkg ? (parseInt(v('mixPkgOverdueDiff'), 10) || 0) : 0;
+    const voucherDiscount = parseInt(v('mixVoucherDiscount'), 10) || 0;
+    const pointDeduct = parseInt(v('mixPointDeduct'), 10) || 0;
+
+    const finalPayable = Math.max(0, cartTotal - pkgDiscount - voucherDiscount - pointDeduct + overdueDiff);
+    if (el('mixFinalPayVal')) {
+        el('mixFinalPayVal').textContent = '$' + finalPayable;
+    }
+    return {
+        cartTotal,
+        pkgDiscount,
+        overdueDiff,
+        voucherDiscount,
+        pointDeduct,
+        finalPayable
+    };
+};
+
+function resetAllMixedPaymentUI() {
+    window.clearMixedPackageSelection();
+    window.mixedPayState.voucherPhotoBase64 = '';
+    if (el('mixVoucherDiscount')) el('mixVoucherDiscount').value = '0';
+    if (el('mixVoucherNote')) el('mixVoucherNote').value = '';
+    if (el('mixVoucherPhotoInput')) el('mixVoucherPhotoInput').value = '';
+    if (el('mixVoucherPhotoStatus')) el('mixVoucherPhotoStatus').textContent = '';
+    if (el('mixPointDeduct')) el('mixPointDeduct').value = '0';
+    if (el('mixPointPayerPhone')) el('mixPointPayerPhone').value = '';
+    window.recalcMixedCheckout();
+}
+
+// ============================================================================
+// 原有財務結帳與中台待結帳流程（完整保留並連動混用試算）
+// ============================================================================
 
 async function checkPackageAssets() {
     if (cart.length === 0) return Swal.fire('提醒', '購物車內目前無會員，請先帶入中台清單。', 'warning');
@@ -152,6 +349,7 @@ function renderCart() {
             } else if (field === 'price') {
                 item.price = Number(val) || 0;
                 el('cSum').textContent = '$' + cart.reduce((acc, cur) => acc + Number(cur.price || 0), 0);
+                window.recalcMixedCheckout();
             }
         }
     };
@@ -222,6 +420,7 @@ function renderCart() {
         </div>`;
     });
     el('cSum').textContent = '$' + totalSum;
+    window.recalcMixedCheckout();
 }
 
 function base64ToBlob(base64, mime) {
@@ -280,10 +479,14 @@ async function processCart() {
     }
 
     const rawPayMethod = v('fPay');
-    const genNote = v('fGenNote');
+    const genNote = v('fGenNote').trim();
+    const calc = window.recalcMixedCheckout();
 
-    let grandTotal = 0;
-    cart.forEach(i => { grandTotal += Number(i.price || 0); });
+    // 判斷是否啟用 V2.1 混用付款折抵
+    const hasMixedPkg = Boolean(window.mixedPayState.selectedPkg);
+    const hasMixedVoucher = calc.voucherDiscount > 0;
+    const hasMixedPoint = calc.pointDeduct > 0;
+    const isMixedActive = hasMixedPkg || hasMixedVoucher || hasMixedPoint;
 
     // ==========================================
     // 支付分流：遠端代付 Token 發起模式
@@ -300,7 +503,7 @@ async function processCart() {
             const r = await window.apiFetch('generateRemotePaymentToken', {
                 orderId: fid,
                 payerPhone: payerPhone,
-                totalAmount: grandTotal,
+                totalAmount: calc.finalPayable,
                 cartItems: cart,
                 generalNote: genNote,
                 startTime: finalCheckoutTime
@@ -313,6 +516,7 @@ async function processCart() {
                 Swal.fire('代付發起成功', `系統已產生授權 Token，請通知付款人 (${payerPhone}) 透過官方 LINE 開啟並簽名授權，系統將自動完成扣點。`, 'success');
                 cart = [];
                 renderCart();
+                resetAllMixedPaymentUI();
                 el('fRemotePayerPhone').value = '';
                 el('fGenNote').value = '';
             } else {
@@ -327,14 +531,48 @@ async function processCart() {
     }
 
     // ==========================================
-    // 實體結帳 (現金/轉帳/實體扣點) 與收據產生模式
+    // 實體結帳 (含混用付款) 與收據產生模式
     // ==========================================
+    let mixedPaymentPayload = null;
+    const receiptMixNotes = [];
+
+    if (isMixedActive) {
+        mixedPaymentPayload = {
+            packageUse: hasMixedPkg ? {
+                packageCode: window.mixedPayState.selectedPkg.packageCode,
+                deductSessions: parseInt(v('mixPkgSessions'), 10) || 1,
+                discountValue: calc.pkgDiscount,
+                overdueDiffAmount: calc.overdueDiff,
+                voucherPhotoBase64: window.mixedPayState.pkgPhotoBase64 || '',
+                note: genNote
+            } : null,
+            voucherDiscount: calc.voucherDiscount,
+            voucherNote: v('mixVoucherNote').trim(),
+            voucherPhotoBase64: window.mixedPayState.voucherPhotoBase64 || '',
+            pointDeduct: calc.pointDeduct,
+            pointPayerPhone: v('mixPointPayerPhone').trim()
+        };
+
+        if (hasMixedPkg) {
+            let s = `套票 ${window.mixedPayState.selectedPkg.packageCode} 扣 ${parseInt(v('mixPkgSessions'), 10) || 1} 堂 (-$${calc.pkgDiscount})`;
+            if (calc.overdueDiff > 0) s += ` / 逾期補差 +$${calc.overdueDiff}`;
+            receiptMixNotes.push(s);
+        }
+        if (hasMixedVoucher) receiptMixNotes.push(`實體禮券折抵 -$${calc.voucherDiscount}`);
+        if (hasMixedPoint) receiptMixNotes.push(`點數錢包扣抵 -${calc.pointDeduct}點`);
+    }
+
     el('rId').textContent = fid;
     el('rTm').textContent = finalCheckoutTime;
 
     let finalPayMethodStr = rawPayMethod;
     if (rawPayMethod === '轉帳/匯款') {
         finalPayMethodStr = `轉帳/匯款 (${v('fRecAcc')})`;
+    }
+    if (isMixedActive) {
+        finalPayMethodStr = calc.finalPayable > 0
+            ? `混用折抵 + ${finalPayMethodStr}`
+            : '全額套票/券/點數折抵';
     }
     el('rMth').textContent = finalPayMethodStr;
     el('rCsh').textContent = v('fCash');
@@ -347,8 +585,13 @@ async function processCart() {
         el('rRemRow').style.display = 'none';
     }
 
-    el('rGenNoteBox').style.display = genNote ? 'block' : 'none';
-    if (genNote) el('rGenNote').textContent = genNote;
+    const combinedReceiptNote = [
+        receiptMixNotes.length > 0 ? '【折抵明細】' + receiptMixNotes.join('；') : '',
+        genNote
+    ].filter(Boolean).join('\n');
+
+    el('rGenNoteBox').style.display = combinedReceiptNote ? 'block' : 'none';
+    if (combinedReceiptNote) el('rGenNote').textContent = combinedReceiptNote;
 
     el('rItems').innerHTML = '';
     cart.forEach(i => {
@@ -368,7 +611,7 @@ async function processCart() {
                 </td>
             </tr>`;
     });
-    el('rSum').textContent = '$' + grandTotal;
+    el('rSum').textContent = '$' + (isMixedActive ? calc.finalPayable : calc.cartTotal);
 
     html2canvas(el('receiptCaptureArea'), {
         scale: 2,
@@ -392,11 +635,12 @@ async function processCart() {
             customerNames: combinedNames,
             cartItems: cart,
             generalNote: genNote,
+            mixedPayment: mixedPaymentPayload,
             receiptImageBase64: base64Data
         };
 
         try {
-            const r = await window.apiFetch('createFinance', payload, 15000);
+            const r = await window.apiFetch('createFinance', payload, 20000);
             btn.textContent = '執行結帳動作';
             btn.disabled = false;
 
@@ -405,11 +649,12 @@ async function processCart() {
                 el('receiptSaveModal').style.display = 'flex';
                 cart = [];
                 renderCart();
+                resetAllMixedPaymentUI();
                 el('fGenNote').value = '';
                 el('fRem').value = '';
                 el('packageStatusArea').textContent = '';
             } else {
-                Swal.fire('結帳失敗', '結帳線上存檔/扣點失敗：' + ((r && r.message) || '未知錯誤'), 'warning');
+                Swal.fire('結帳失敗', '結帳線上存檔/扣點/核銷失敗：' + ((r && r.message) || '未知錯誤'), 'warning');
             }
         } catch (e) {
             btn.textContent = '執行結帳動作';
