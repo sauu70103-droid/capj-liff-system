@@ -1,11 +1,11 @@
 /**
  * ============================================================================
  * 錦葳健康美學中心 - 後台店務系統 (js/app.js)
- * V2.0 全面第二代基準版：
+ * V2.1 套票與混用結帳整合版：
  *   1. 零前端密鑰：嚴禁寫死密碼與資料庫 ID
  *   2. 主要通道：liff.getIDToken() 送交 GAS 向 LINE 官方端點驗簽並核對 Staff_Auth D 欄
  *   3. 平滑降級：非 LINE 環境或逾時立即拆遮罩，改由操作員選單 + 密碼送交 GAS 比對 EMERGENCY_PIN
- *   4. 登入解鎖後自動預載會員名冊，全站支援「姓名 / 手機 / JW_ID」部分輸入自動匹配
+ *   4. 登入解鎖後自動預載會員名冊，提供共用圖片壓縮工具供套票與實體券拍照上雲使用
  * ============================================================================
  */
 
@@ -178,7 +178,7 @@ function promptEmergencyPinLogin(noticeText = '') {
     });
 }
 
-// V2.0 背景預載會員名冊（讓預約、異動、點數銀行一進系統就能自動匹配）
+// 背景預載會員名冊（讓預約、異動、點數銀行、套票管理一進系統就能自動匹配）
 window.preloadMembersDatabase = async function() {
     try {
         const res = await window.apiFetch('fetchMembers', {}, 10000);
@@ -201,7 +201,7 @@ function renderBackendPlatform(operatorName, hasFinanceAuth = true) {
     if (el('fCash')) el('fCash').value = safeName;
     if (el('staffBadge')) el('staffBadge').textContent = `目前操作員：${safeName}`;
 
-    const financeButtons = ['btnTabFinance', 'btnTabAdjust', 'btnTabPoints'];
+    const financeButtons = ['btnTabFinance', 'btnTabAdjust', 'btnTabPoints', 'btnTabPackages'];
     financeButtons.forEach((btnId) => {
         const node = el(btnId);
         if (!node) return;
@@ -238,6 +238,41 @@ window.switchTab = function(tabId, btn) {
         target.style.display = 'block';
     }
     if (btn) btn.classList.add('active');
+
+    if (tabId === 'packagesTab' && typeof window.initPackagesTabData === 'function') {
+        window.initPackagesTabData();
+    }
+};
+
+// 共用圖片壓縮工具（供套票合約與實體券拍照上雲使用）
+window.compressImageFileToBase64 = function(file, maxWidth = 1000, quality = 0.72) {
+    return new Promise((resolve, reject) => {
+        if (!file) return reject(new Error('未選擇圖片檔案'));
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const img = new Image();
+            img.onload = () => {
+                let w = img.width;
+                let h = img.height;
+                if (w > maxWidth) {
+                    h = Math.round((h * maxWidth) / w);
+                    w = maxWidth;
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.onerror = () => reject(new Error('圖片解析失敗'));
+            img.src = ev.target.result;
+        };
+        reader.onerror = () => reject(new Error('檔案讀取失敗'));
+        reader.readAsDataURL(file);
+    });
 };
 
 // 統一安全請求層：自動夾帶後端簽發的 sessionToken 與操作員實名
@@ -320,11 +355,7 @@ window.getTimeOptionsHTML = function(selectedValue = '') {
 };
 
 /**
- * V2.0 升級版自動匹配：支援姓名、手機、JW_ID 部分輸入比對與雙向欄位帶入
- * @param {string} inputId - 當前輸入框 ID
- * @param {string} listId - 下拉選單容器 ID
- * @param {string|null} secondaryInputId - 連動帶入的第二個輸入框 ID
- * @param {object} options - 選填 { fillField: 'name'|'phone'|'jwId', secondaryField: 'phone'|'name'|'jwId', onSelect: fn }
+ * 升級版自動匹配：支援姓名、手機、JW_ID 部分輸入比對與雙向欄位帶入
  */
 window.showAutocomplete = function(inputId, listId, secondaryInputId, options = {}) {
     const input = el(inputId);
