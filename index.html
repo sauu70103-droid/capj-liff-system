@@ -60,7 +60,7 @@
             <div id="onlineRequestsArea" style="margin-top: 15px;"></div>
         </div>
 
-        <!-- V5.0 客戶屬性選項：切換一般客戶時解除手機必填 -->
+        <!-- 客戶屬性選項：切換一般客戶時解除手機必填 -->
         <div class="form-group">
             <label>客戶屬性</label>
             <select id="bkCustomerType" onchange="handleCustomerTypeChange()">
@@ -248,17 +248,28 @@
         <div id="adjArea" style="margin-top: 20px;"></div>
     </div>
 
-    <!-- 頁籤四：點數銀行 (Point Bank) -->
+    <!-- 頁籤四：點數銀行 (V2.0 雙向定位 + 完整會員與餘額核對) -->
     <div id="pointsTab" class="form-section">
         <h3 style="color: var(--primary);">🏦 點數銀行：發行與退費管理</h3>
         
         <div style="background: #FAFAFA; padding: 15px; border-radius: 8px; border-left: 4px solid #4ade80; margin-bottom: 20px;">
-            <h4 style="margin-top:0; color:#16a34a;">➕ 點數發行 (點數儲值 / 活動贈點)</h4>
+            <h4 style="margin-top:0; color:#16a34a;">➕ 點數發行與餘額核對 (點數儲值 / 活動贈點)</h4>
+            
             <div class="form-group autocomplete-container">
-                <label>發行對象 (手機號碼 / JW_ID)</label>
-                <input type="text" id="ptIssuePhone" placeholder="輸入關鍵字自動搜尋舊會員" autocomplete="off" onkeyup="showAutocomplete('ptIssuePhone', 'ptIssueList', null)" onfocus="showAutocomplete('ptIssuePhone', 'ptIssueList', null)">
-                <div id="ptIssueList" class="autocomplete-list"></div>
+                <label>會員姓名 (支援部分輸入自動匹配)</label>
+                <input type="text" id="ptIssueName" placeholder="輸入姓名關鍵字自動帶入" autocomplete="off" onkeyup="handlePointAutocomplete('issue', 'name')" onfocus="handlePointAutocomplete('issue', 'name')">
+                <div id="ptIssueNameList" class="autocomplete-list"></div>
             </div>
+
+            <div class="form-group autocomplete-container">
+                <label>手機號碼 / JW_ID (支援部分輸入自動匹配)</label>
+                <input type="text" id="ptIssuePhone" placeholder="輸入手機或 JW 編號關鍵字" autocomplete="off" onkeyup="handlePointAutocomplete('issue', 'phone')" onfocus="handlePointAutocomplete('issue', 'phone')">
+                <div id="ptIssuePhoneList" class="autocomplete-list"></div>
+            </div>
+
+            <button type="button" class="btn-search" style="border-color:#16a34a; color:#16a34a; font-weight:bold;" onclick="queryPointMemberProfile('issue')">🔍 查詢完整會員資訊與現有剩餘點數</button>
+            <div id="ptIssueProfileCard" style="margin-bottom: 15px;"></div>
+
             <div class="form-group">
                 <label>儲值本金 (A類 - 1:1新台幣，無期限)</label>
                 <input type="number" id="ptIssueA" placeholder="例如：5000">
@@ -280,12 +291,20 @@
 
         <div style="background: #fff5f5; padding: 15px; border-radius: 8px; border-left: 4px solid #ef4444;">
             <h4 style="margin-top:0; color:#ef4444;">⛔ 點數退費與強制校正作廢</h4>
+            
             <div class="form-group autocomplete-container">
-                <label>退費對象 (手機號碼 / JW_ID)</label>
-                <input type="text" id="ptRefundPhone" placeholder="輸入關鍵字自動搜尋會員" autocomplete="off" onkeyup="showAutocomplete('ptRefundPhone', 'ptRefundList', null)" onfocus="showAutocomplete('ptRefundPhone', 'ptRefundList', null)">
-                <div id="ptRefundList" class="autocomplete-list"></div>
+                <label>退費對象姓名 (支援部分輸入自動匹配)</label>
+                <input type="text" id="ptRefundName" placeholder="輸入姓名關鍵字自動帶入" autocomplete="off" onkeyup="handlePointAutocomplete('refund', 'name')" onfocus="handlePointAutocomplete('refund', 'name')">
+                <div id="ptRefundNameList" class="autocomplete-list"></div>
             </div>
-            <button class="btn-search" style="border-color:#ef4444; color:#ef4444;" onclick="fetchWalletForRefund()">查詢可退費本金與關聯贈點</button>
+
+            <div class="form-group autocomplete-container">
+                <label>退費對象手機 / JW_ID (支援部分輸入自動匹配)</label>
+                <input type="text" id="ptRefundPhone" placeholder="輸入手機或 JW 編號關鍵字" autocomplete="off" onkeyup="handlePointAutocomplete('refund', 'phone')" onfocus="handlePointAutocomplete('refund', 'phone')">
+                <div id="ptRefundPhoneList" class="autocomplete-list"></div>
+            </div>
+
+            <button class="btn-search" style="border-color:#ef4444; color:#ef4444; font-weight:bold;" onclick="fetchWalletForRefund()">查詢完整會員與可退費本金／贈點</button>
             <div id="ptRefundArea" style="margin-top:15px;"></div>
         </div>
     </div>
@@ -323,11 +342,12 @@
     <div class="receipt-footer-msg">🧖 調理完畢後會有兩到三天的恢復期，<br>💧 請多喝開水，避免劇烈運動，<br>✨ 若有任何情況歡迎隨時官方賴詢問。<br><br>-- 感謝您的蒞臨與信任 --</div>
 </div>
 
-<!-- 強制快取破解：V5.0.2 -->
-<script src="./js/config.js?v=v502"></script>
-<script src="./js/app.js?v=v502"></script>
-<script src="./js/booking.js?v=v502"></script>
-<script src="./js/finance.js?v=v502"></script>
+<!-- 強制快取破解：V2.0 (模組化拆檔：預約 / 財務 / 點數銀行獨立) -->
+<script src="./js/config.js?v=v200"></script>
+<script src="./js/app.js?v=v200"></script>
+<script src="./js/booking.js?v=v200"></script>
+<script src="./js/finance.js?v=v200"></script>
+<script src="./js/points.js?v=v200"></script>
 
 </body>
 </html>
