@@ -49,6 +49,7 @@
         <button class="tab-btn" id="btnTabFinance" onclick="switchTab('financeTab', this)">財務<br>結帳</button>
         <button class="tab-btn" id="btnTabAdjust" onclick="switchTab('adjustTab', this)">財務<br>異動</button>
         <button class="tab-btn" id="btnTabPoints" onclick="switchTab('pointsTab', this)">點數<br>銀行</button>
+        <button class="tab-btn" id="btnTabPackages" onclick="switchTab('packagesTab', this)">套票<br>管理</button>
     </div>
 
     <!-- 頁籤一：店務預約系統 -->
@@ -174,9 +175,93 @@
             </div>
             <div id="cBody"></div>
         </div>
+
+        <!-- V2.1 混用付款折抵面板（套票扣堂 + 實體券折抵 + 點數混用） -->
+        <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 14px; margin-bottom: 18px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <strong style="color:#92400e; font-size:14px;">🎟️ 混用折抵（套票 / 實體券 / 點數）</strong>
+                <button type="button" class="btn-small" style="background:#f59e0b; color:white; font-weight:bold;" onclick="toggleMixedPayPanel()">展開 / 收合</button>
+            </div>
+            <div id="mixedPayPanel" class="hidden" style="border-top:1px dashed #fcd34d; padding-top:12px;">
+                
+                <!-- 1. 套票 / 記名實體券扣堂 -->
+                <div style="background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; padding:10px; margin-bottom:12px;">
+                    <label style="font-size:13px; color:#1f2937; font-weight:bold; display:block; margin-bottom:6px;">① 套票／實體券扣堂核銷</label>
+                    <div style="display:flex; gap:6px; margin-bottom:8px;">
+                        <input type="text" id="mixPkgCodeInput" placeholder="輸入套票/券號 或點右側帶入會員套票" style="flex:1; padding:8px; font-size:13px;">
+                        <button type="button" class="btn-small" style="background:#ea580c; color:white;" onclick="lookupMixedPackageCode()">查券號</button>
+                        <button type="button" class="btn-small" style="background:#0284c7; color:white;" onclick="loadCartMemberPackages()">帶入會員</button>
+                    </div>
+                    <select id="mixPkgSelect" class="hidden" style="width:100%; padding:8px; font-size:13px; margin-bottom:8px;" onchange="selectMixedPackageFromList()"></select>
+                    <div id="mixPkgInfoBox" style="font-size:12px; color:#4b5563; margin-bottom:8px;"></div>
+                    
+                    <div id="mixPkgControls" class="hidden">
+                        <div style="display:flex; gap:8px; margin-bottom:8px;">
+                            <div style="flex:1;">
+                                <label style="font-size:11px;">本次扣除堂數</label>
+                                <input type="number" id="mixPkgSessions" value="1" min="1" style="padding:6px; font-size:13px;" onchange="recalcMixedCheckout()">
+                            </div>
+                            <div style="flex:1;">
+                                <label style="font-size:11px;">套票折抵金額</label>
+                                <input type="number" id="mixPkgDiscount" value="0" min="0" style="padding:6px; font-size:13px;" onchange="recalcMixedCheckout()">
+                            </div>
+                            <div style="flex:1;">
+                                <label style="font-size:11px; color:#dc2626;">逾期補差價 (+)</label>
+                                <input type="number" id="mixPkgOverdueDiff" value="0" min="0" style="padding:6px; font-size:13px; color:#dc2626; font-weight:bold;" onchange="recalcMixedCheckout()">
+                            </div>
+                        </div>
+                        <div style="margin-bottom:6px;">
+                            <label style="font-size:11px;">實體券核銷拍照存證 (選填，自動上雲)</label>
+                            <input type="file" id="mixPkgPhotoInput" accept="image/*" style="padding:4px; font-size:12px;" onchange="handleMixedPhotoSelect(event, 'pkg')">
+                            <div id="mixPkgPhotoStatus" style="font-size:11px; color:#16a34a;"></div>
+                        </div>
+                        <button type="button" class="btn-small" style="background:#e5e7eb; color:#374151;" onclick="clearMixedPackageSelection()">清除套票選擇</button>
+                    </div>
+                </div>
+
+                <!-- 2. 無編號實體券 / 額外折抵 -->
+                <div style="background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; padding:10px; margin-bottom:12px;">
+                    <label style="font-size:13px; color:#1f2937; font-weight:bold; display:block; margin-bottom:6px;">② 無編號實體禮券／額外折抵</label>
+                    <div style="display:flex; gap:8px; margin-bottom:8px;">
+                        <div style="flex:1;">
+                            <label style="font-size:11px;">折抵金額 ($)</label>
+                            <input type="number" id="mixVoucherDiscount" value="0" min="0" style="padding:6px; font-size:13px;" onchange="recalcMixedCheckout()">
+                        </div>
+                        <div style="flex:2;">
+                            <label style="font-size:11px;">禮券說明 / 備註</label>
+                            <input type="text" id="mixVoucherNote" placeholder="例如：親友贈送紙本券" style="padding:6px; font-size:13px;">
+                        </div>
+                    </div>
+                    <label style="font-size:11px;">實體禮券拍照存證 (選填，自動上雲)</label>
+                    <input type="file" id="mixVoucherPhotoInput" accept="image/*" style="padding:4px; font-size:12px;" onchange="handleMixedPhotoSelect(event, 'voucher')">
+                    <div id="mixVoucherPhotoStatus" style="font-size:11px; color:#16a34a;"></div>
+                </div>
+
+                <!-- 3. 混用點數扣抵 -->
+                <div style="background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; padding:10px; margin-bottom:10px;">
+                    <label style="font-size:13px; color:#1f2937; font-weight:bold; display:block; margin-bottom:6px;">③ 混用點數錢包扣抵</label>
+                    <div style="display:flex; gap:8px;">
+                        <div style="flex:1;">
+                            <label style="font-size:11px;">本次扣抵點數</label>
+                            <input type="number" id="mixPointDeduct" value="0" min="0" style="padding:6px; font-size:13px;" onchange="recalcMixedCheckout()">
+                        </div>
+                        <div style="flex:2;">
+                            <label style="font-size:11px;">扣點會員手機 (留空則扣第一位會員)</label>
+                            <input type="tel" id="mixPointPayerPhone" placeholder="09xxxxxxxx" style="padding:6px; font-size:13px;">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 即時混用結帳試算條 -->
+            <div id="mixCalcSummary" style="background:#ffffff; border-radius:6px; padding:10px; font-size:13px; border:1px solid #fde68a; display:flex; justify-content:space-between; align-items:center;">
+                <span style="color:#78350f; font-weight:bold;">💰 本次應收現金 / 轉帳差額：</span>
+                <span id="mixFinalPayVal" style="font-size:18px; font-weight:bold; color:#ea580c;">$0</span>
+            </div>
+        </div>
         
         <div class="form-group">
-            <label>結帳方式 💰 (支援分流支付)</label>
+            <label>結帳方式 💰 (差額支付方式 / 支援分流支付)</label>
             <select id="fPay" onchange="toggleRem()">
                 <option value="現金">現金 (實體支付)</option>
                 <option value="轉帳/匯款">轉帳/匯款 (實體支付)</option>
@@ -308,6 +393,174 @@
             <div id="ptRefundArea" style="margin-top:15px;"></div>
         </div>
     </div>
+
+    <!-- 頁籤五：V2.1 套票與實體券管理系統 -->
+    <div id="packagesTab" class="form-section">
+        <h3 style="color: var(--primary);">🎟️ 套票與實體券管理系統</h3>
+
+        <!-- 區塊一：發放套票給會員 / 建立實體紙本券 -->
+        <div style="background: #FAFAFA; padding: 15px; border-radius: 8px; border-left: 4px solid #0284c7; margin-bottom: 20px;">
+            <h4 style="margin-top:0; color:#0284c7;">🎁 發放套票 / 建立實體紙本券</h4>
+
+            <div class="form-group">
+                <label>套票形式</label>
+                <select id="pkgIssueFormType" onchange="handlePkgFormTypeChange()">
+                    <option value="電子套票" selected>電子套票（綁定會員 JW_ID）</option>
+                    <option value="實體紙本">實體紙本套票（送禮 / 認券核銷）</option>
+                </select>
+            </div>
+
+            <div class="form-group autocomplete-container">
+                <label>購買人 / 會員姓名 (支援自動匹配)</label>
+                <input type="text" id="pkgIssueName" placeholder="輸入姓名關鍵字" autocomplete="off" onkeyup="handlePkgAutocomplete('name')" onfocus="handlePkgAutocomplete('name')">
+                <div id="pkgIssueNameList" class="autocomplete-list"></div>
+            </div>
+
+            <div class="form-group autocomplete-container">
+                <label id="pkgIssuePhoneLabel">手機號碼 / JW_ID (電子套票必填)</label>
+                <input type="text" id="pkgIssuePhone" placeholder="輸入手機或 JW 編號" autocomplete="off" onkeyup="handlePkgAutocomplete('phone')" onfocus="handlePkgAutocomplete('phone')">
+                <div id="pkgIssuePhoneList" class="autocomplete-list"></div>
+            </div>
+
+            <div class="form-group">
+                <label>快速套用已上架方案 (選取後自動帶入內容)</label>
+                <select id="pkgIssuePlanSelect" onchange="applySelectedPackagePlan()">
+                    <option value="">-- 手動填寫或點擊下方載入方案 --</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label>套票方案名稱</label>
+                <input type="text" id="pkgIssuePlanName" placeholder="例如：無痛滑罐 10 堂超值組">
+            </div>
+
+            <div class="form-group">
+                <label>適用課程</label>
+                <select id="pkgIssueCourse">
+                    <option value="無痛滑罐放鬆 (快速修復)">無痛滑罐放鬆 (快速修復)</option>
+                    <option value="單部位舒緩修復 (精準調理)">單部位舒緩修復 (精準調理)</option>
+                    <option value="重點平衡調理 (半身放鬆+全身傳統整復)">重點平衡調理 (半身放鬆+全身傳統整復)</option>
+                    <option value="全身深度重整 (全身放鬆+全身傳統整復)">全身深度重整 (全身放鬆+全身傳統整復)</option>
+                    <option value="通用型套票">通用型套票</option>
+                    <option value="其他">其他</option>
+                </select>
+            </div>
+
+            <div style="display:flex; gap:10px;">
+                <div class="form-group" style="flex:1;">
+                    <label>總堂數</label>
+                    <input type="number" id="pkgIssueSessions" value="10" min="1">
+                </div>
+                <div class="form-group" style="flex:1;">
+                    <label>實付總價 ($)</label>
+                    <input type="number" id="pkgIssuePrice" value="0" min="0">
+                </div>
+            </div>
+
+            <div style="display:flex; gap:10px;">
+                <div class="form-group" style="flex:1;">
+                    <label>購買日期</label>
+                    <input type="date" id="pkgIssuePurchaseDate" onchange="recalcPkgIssueExpiry()">
+                </div>
+                <div class="form-group" style="flex:1;">
+                    <label>優惠期限 (月)</label>
+                    <input type="number" id="pkgIssueMonths" value="12" min="1" onchange="recalcPkgIssueExpiry()" onkeyup="recalcPkgIssueExpiry()">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>自動推算優惠到期日 (可手動微調)</label>
+                <input type="date" id="pkgIssueExpiryDate">
+            </div>
+
+            <div class="form-group">
+                <label>自訂實體券編號 (選填，留空由系統自動產生)</label>
+                <input type="text" id="pkgIssueCustomCode" placeholder="例如：PV-2612-0001">
+            </div>
+
+            <div class="form-group">
+                <label>合約 / 實體券照片上傳 (自動存入雲端並定位網址)</label>
+                <input type="file" id="pkgIssuePhotoInput" accept="image/*" onchange="handlePkgIssuePhotoSelect(event)">
+                <div id="pkgIssuePhotoStatus" style="font-size:12px; color:#16a34a; margin-top:4px;"></div>
+            </div>
+
+            <div class="form-group">
+                <label>備註</label>
+                <input type="text" id="pkgIssueNote" placeholder="例如：週年慶加贈、親友送禮...">
+            </div>
+
+            <button class="btn-submit" style="background:#0284c7;" onclick="issueMemberPackageUI()">確認發放並寫入財務套票總帳</button>
+        </div>
+
+        <!-- 區塊二：查詢會員套票與實體券總帳 -->
+        <div style="background: #FAFAFA; padding: 15px; border-radius: 8px; border-left: 4px solid var(--primary); margin-bottom: 20px;">
+            <h4 style="margin-top:0; color:var(--primary);">🔍 查詢會員套票 / 實體券總帳</h4>
+            <div class="form-group">
+                <input type="text" id="pkgSearchKw" placeholder="輸入姓名、手機或套票編號（留空查最新 50 筆）">
+            </div>
+            <div style="margin-bottom:10px; font-size:13px;">
+                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                    <input type="checkbox" id="pkgSearchOnlyActive" checked style="width:auto;"> 僅顯示尚有剩餘堂數之套票
+                </label>
+            </div>
+            <button type="button" class="btn-search" style="border-color:var(--primary); color:var(--primary); font-weight:bold;" onclick="searchMemberPackagesUI()">查詢套票總帳</button>
+            <div id="pkgLedgerList" style="margin-top:12px;"></div>
+        </div>
+
+        <!-- 區塊三：套票方案自由設定（新增 / 編輯 / 上下架） -->
+        <div style="background: #FAFAFA; padding: 15px; border-radius: 8px; border-left: 4px solid #8b5cf6;">
+            <h4 style="margin-top:0; color:#7c3aed;">⚙️ 套票方案設定（自由調整內容與上下架）</h4>
+            <input type="hidden" id="pkgPlanId" value="">
+            <div class="form-group">
+                <label>方案名稱</label>
+                <input type="text" id="pkgPlanName" placeholder="例如：重點平衡 5 堂保養組">
+            </div>
+            <div class="form-group">
+                <label>適用課程</label>
+                <select id="pkgPlanCourse">
+                    <option value="無痛滑罐放鬆 (快速修復)">無痛滑罐放鬆 (快速修復)</option>
+                    <option value="單部位舒緩修復 (精準調理)">單部位舒緩修復 (精準調理)</option>
+                    <option value="重點平衡調理 (半身放鬆+全身傳統整復)">重點平衡調理 (半身放鬆+全身傳統整復)</option>
+                    <option value="全身深度重整 (全身放鬆+全身傳統整復)">全身深度重整 (全身放鬆+全身傳統整復)</option>
+                    <option value="通用型套票">通用型套票</option>
+                    <option value="其他">其他</option>
+                </select>
+            </div>
+            <div style="display:flex; gap:10px;">
+                <div class="form-group" style="flex:1;">
+                    <label>總堂數</label>
+                    <input type="number" id="pkgPlanSessions" value="10" min="1">
+                </div>
+                <div class="form-group" style="flex:1;">
+                    <label>方案售價 ($)</label>
+                    <input type="number" id="pkgPlanPrice" value="0" min="0">
+                </div>
+            </div>
+            <div style="display:flex; gap:10px;">
+                <div class="form-group" style="flex:1;">
+                    <label>預設優惠月數</label>
+                    <input type="number" id="pkgPlanMonths" value="12" min="1">
+                </div>
+                <div class="form-group" style="flex:1;">
+                    <label>方案狀態</label>
+                    <select id="pkgPlanStatus">
+                        <option value="上架" selected>上架</option>
+                        <option value="停售">停售</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>方案備註</label>
+                <input type="text" id="pkgPlanNote" placeholder="選填說明...">
+            </div>
+            <div style="display:flex; gap:8px; margin-bottom:12px;">
+                <button type="button" class="btn-submit" style="background:#7c3aed; flex:2; margin-top:0;" onclick="savePackagePlanUI()">儲存套票方案</button>
+                <button type="button" class="btn-search" style="flex:1; margin-bottom:0;" onclick="resetPackagePlanForm()">清空</button>
+            </div>
+            <button type="button" class="btn-search" onclick="loadPackagePlansUI()">🔄 重新載入方案清單</button>
+            <div id="pkgPlansList" style="margin-top:10px;"></div>
+        </div>
+    </div>
 </div>
 
 <!-- 收據截圖區域 -->
@@ -337,17 +590,18 @@
         <thead><tr><th style="width: 50%;">消費項目 / 會員</th><th style="width: 15%; text-align: center;">數量</th><th style="width: 35%; text-align: right;">金額 (師傅)</th></tr></thead>
         <tbody id="rItems"></tbody>
     </table>
-    <div class="receipt-total-section"><span class="receipt-total-label">總計金額：</span><span class="receipt-total-val" id="rSum"></span></div>
+    <div class="receipt-total-section"><span class="receipt-total-label">實收金額：</span><span class="receipt-total-val" id="rSum"></span></div>
     <div id="rGenNoteBox" style="display: none; font-size: 14px; border-top: 1px dashed #000; margin-top: 15px; padding-top: 10px;"><strong>結帳備註：</strong><br><span id="rGenNote"></span></div>
     <div class="receipt-footer-msg">🧖 調理完畢後會有兩到三天的恢復期，<br>💧 請多喝開水，避免劇烈運動，<br>✨ 若有任何情況歡迎隨時官方賴詢問。<br><br>-- 感謝您的蒞臨與信任 --</div>
 </div>
 
-<!-- 強制快取破解：V2.0 (模組化拆檔：預約 / 財務 / 點數銀行獨立) -->
-<script src="./js/config.js?v=v200"></script>
-<script src="./js/app.js?v=v200"></script>
-<script src="./js/booking.js?v=v200"></script>
-<script src="./js/finance.js?v=v200"></script>
-<script src="./js/points.js?v=v200"></script>
+<!-- 強制快取破解：V2.1 (模組化拆檔：預約 / 財務 / 點數銀行 / 套票管理獨立) -->
+<script src="./js/config.js?v=v210"></script>
+<script src="./js/app.js?v=v210"></script>
+<script src="./js/booking.js?v=v210"></script>
+<script src="./js/finance.js?v=v210"></script>
+<script src="./js/points.js?v=v210"></script>
+<script src="./js/packages.js?v=v210"></script>
 
 </body>
 </html>
